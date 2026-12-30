@@ -58,7 +58,10 @@ const today=()=>ymd(new Date());
 const nice=s=>{const d=new Date(s+'T12:00');return (d.getMonth()+1)+'/'+d.getDate()+' '+'일월화수목금토'[d.getDay()]};
 const MEDS={D:['Denamarin','07:10'],T:['Trilostane','09:00'],P:['Proviable','09:00'],U:['Ursodiol','19:00']};
 const STOOL=['단단','정상','무름','설사'];
-const TAGS=['구토','켁/기침','눈','피부/가려움','스트레스','양치출혈','사고/부상','병원'];
+const TAGS=['구토','설사','켁/기침','재채기','눈물/눈꼽 이상','피부/가려움','헥헥거림','잇몸이상','기타'];
+const OLD={'눈':'눈물/눈꼽 이상','스트레스':'헥헥거림','양치출혈':'잇몸이상','사고/부상':'기타','병원':'병원방문'};
+const tg=t=>OLD[t]||t;
+const TREATS=['닭가슴살','기타'];
 let cfg={can:13,fish:67,night:60,kc:0.812,kf:1.11,goal:5.8};
 let db,assets,days={},hist={},tab='today',cur=today(),ready=false,follow=true,chain=Promise.resolve();
 
@@ -77,18 +80,18 @@ function change(date,id,patch){const e={...days[date].ev[id],...patch};days[date
 
 function sum(d){
   const h=hist[d]||{},E=events(d);
-  const r={pee:h.pee||0,poop:h.poop||0,can:h.can||0,fish:h.fish||0,w:h.w,meds:new Set((h.med||'').split('').filter(Boolean)),tags:new Set(h.tags||[]),br:!!h.br,extra:0,meals:0};
+  const r={pee:h.pee||0,poop:h.poop||0,can:h.can||0,fish:h.fish||0,w:h.w,meds:new Set((h.med||'').split('').filter(Boolean)),tags:new Set((h.tags||[]).map(tg)),br:!!h.br,meals:0};
   for(const e of E){
     if(e.k==='walk')r.pee+=e.pee||0;
     if(e.k==='poop'){r.poop++;if(e.st==='설사')r.tags.add('설사')}
     if(e.k==='meal'){r.can+=+e.can||0;r.fish+=+e.fish||0;r.meals++}
-    if(e.k==='treat')r.extra+=+e.kcal||0;
     if(e.k==='med')r.meds.add(e.m);
     if(e.k==='weight')r.w=e.w;
     if(e.k==='brush')r.br=true;
-    if(e.k==='sym')r.tags.add(e.tag);
+    if(e.k==='sym')r.tags.add(tg(e.tag));
+    if(e.k==='vet')r.tags.add('병원방문');
   }
-  r.kcal=Math.round(r.can*cfg.kc+r.fish*cfg.kf+r.extra);return r;
+  r.kcal=Math.round(r.can*cfg.kc+r.fish*cfg.kf);return r;
 }
 const allDates=()=>[...new Set([...Object.keys(hist),...Object.keys(days).filter(d=>events(d).length)])].sort().reverse();
 
@@ -96,11 +99,13 @@ function label(e){
   if(e.k==='walk')return ['🐾 '+esc(e.slot)+'산책',`오줌 ${+e.pee||0}${e.end?' · '+esc(e.end)+' 귀가':' · 산책 중'}`];
   if(e.k==='poop')return ['💩 똥',esc(e.st||'상태 미선택')];
   if(e.k==='meal')return ['🥣 식사',`Biome ${+e.can||0}g + Fish ${+e.fish||0}g · ${Math.round(e.can*cfg.kc+e.fish*cfg.kf)}kcal`];
-  if(e.k==='treat')return ['🍗 간식',`${esc(e.name)} ${e.kcal?+e.kcal+'kcal':''}`];
+  if(e.k==='treat')return ['🍗 간식',`${esc(e.name||'닭가슴살')}${e.g?' '+ +e.g+'g':''}`];
+  if(e.k==='hyg')return ['🛁 위생관리',''];
+  if(e.k==='vet')return ['🏥 병원방문',''];
   if(e.k==='med')return ['💊 '+esc(MEDS[e.m]?.[0]||e.m),'먹음'];
   if(e.k==='weight')return ['⚖️ 공복체중',(+e.w)+'kg'];
   if(e.k==='brush')return ['🪥 양치','완료'];
-  if(e.k==='sym')return ['⚠️ '+esc(e.tag),''];
+  if(e.k==='sym')return ['⚠️ '+esc(tg(e.tag)),''];
   return ['📝 메모',''];
 }
 const img=id=>urls[id]?`<img src="${urls[id]}" alt="기록 사진">`:'';
@@ -114,24 +119,25 @@ function vToday(){
   ${cur!==today()?'<p class="s">지난 날짜예요. 누른 뒤 목록에서 시간을 고쳐주세요.</p>':''}
   <h2>산책 · 배변</h2>
   ${open?`<div class="g3"><button data-a="pee" data-v="${open.id}">오줌 +1 (${+open.pee||0})</button><button data-a="poop">💩 똥</button><button class="pri" data-a="end" data-v="${open.id}">산책 끝</button></div>`
-  :`<div class="g2"><button class="pri" data-a="walk">🐾 산책 시작</button><button data-a="poop">💩 똥만 기록</button></div>`}
+  :`<div class="g2"><button class="pri" data-a="walk">🐾 산책 시작</button><button data-a="poop" aria-label="똥 기록" style="font-size:22px">💩</button></div>`}
   <h2>약 (누르면 시간 기록)</h2><div class="g2">${Object.entries(MEDS).map(([k,[n,u]])=>{const e=E.find(x=>x.k==='med'&&x.m===k),done=e||s.meds.has(k);
     return `<button class="med ${done?'on':''}" data-a="med" data-v="${k}" aria-pressed="${!!done}"><span>${done?'☑':'☐'} ${n}</span><span class="s">${e?esc(e.t):done?'':'~'+u}</span></button>`}).join('')}</div>
   <h2>식사 · 기타</h2><div class="g3"><button data-a="meal">🥣 식사</button><button data-a="treat">🍗 간식</button><button data-a="weight">⚖️ 체중</button>
-  <button data-a="brush" class="${s.br?'on':''}">🪥 양치</button><button data-a="sym">⚠️ 증상</button><button data-a="note">📝 메모·사진</button></div>
+  <button data-a="brush" class="${s.br?'on':''}">🪥 양치</button><button data-a="hyg" class="${E.some(e=>e.k==='hyg')?'on':''}">🛁 위생관리</button><button data-a="sym">⚠️ 증상</button>
+  <button data-a="vet">🏥 병원방문</button><button data-a="note" style="grid-column:span 2">📝 메모·사진</button></div>
   <h2>타임라인</h2>${E.length?E.map(e=>{const[a,b]=label(e);return `<button class="li" data-a="edit" data-v="${e.id}"><time>${esc(e.t)}</time><div><b>${a}</b> <span class="s">${b}</span>${e.note?'<br>'+esc(e.note):''}</div>${e.photo?img(e.photo):''}</button>`}).join(''):`<p class="s">${hist[cur]?'이 날은 노션에서 가져온 하루 합계만 있어요.':'아직 기록이 없어요.'}</p>`}
   ${E.length?'<button data-a="copy" style="width:100%;margin-top:8px">구글 킵 형식으로 복사</button>':''}`;
 }
 
 let gf='전체';
 function vGut(){
-  const list=[];for(const d of Object.keys(days).sort().reverse())for(const e of events(d).reverse())if(e.k==='poop'||(e.k==='sym'&&e.tag==='구토'))list.push({...e,d});
-  const shown=list.filter(e=>gf==='전체'||(gf==='구토'?e.k==='sym':e.st===gf));
+  const list=[];for(const d of Object.keys(days).sort().reverse())for(const e of events(d).reverse())if(e.k==='poop'||(e.k==='sym'&&['구토','설사'].includes(e.tag)))list.push({...e,d});
+  const shown=list.filter(e=>gf==='전체'||(e.k==='sym'?e.tag===gf:e.st===gf));
   const last=[...Array(14)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-13+i);return ymd(d)});
   return `<h1>장 건강</h1><div class="card"><div class="s">최근 14일 (색이 진한 날: 무름·설사·구토)</div><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px;text-align:center">${last.map(d=>{const s=sum(d),bad=events(d).some(e=>e.st==='무름'||e.st==='설사')||s.tags.has('구토');
   return `<div style="border:1px solid var(--line);border-radius:8px;padding:4px 0;${bad?'background:var(--warn);color:var(--card)':s.poop?'background:var(--soft)':''}"><div style="font-size:11px">${d.slice(8)*1}일</div><b>${s.poop||'·'}</b></div>`}).join('')}</div></div>
   <div class="row" style="overflow-x:auto;margin:12px 0">${['전체',...STOOL,'구토'].map(x=>`<button data-a="gf" data-v="${x}" class="${gf===x?'on':''}" style="flex:none">${x}</button>`).join('')}</div>
-  ${shown.length?`<div class="gal">${shown.map(e=>`<button data-a="gopen" data-v="${e.d}|${e.id}">${e.photo?img(e.photo):`<div class="ph">${e.k==='sym'?'🤮':'💩'}</div>`}<span>${nice(e.d)} ${esc(e.t)}<br><b class="${['무름','설사'].includes(e.st)||e.k==='sym'?'bad':''}">${esc(e.k==='sym'?'구토':e.st||'–')}</b></span></button>`).join('')}</div>`:'<p class="s">똥이나 구토를 기록하면 사진이 여기에 모여요.</p>'}`;
+  ${shown.length?`<div class="gal">${shown.map(e=>`<button data-a="gopen" data-v="${e.d}|${e.id}">${e.photo?img(e.photo):`<div class="ph">${e.tag==='구토'?'🤮':'💩'}</div>`}<span>${nice(e.d)} ${esc(e.t)}<br><b class="${['무름','설사'].includes(e.st)||e.k==='sym'?'bad':''}">${esc(e.k==='sym'?e.tag:e.st||'–')}</b></span></button>`).join('')}</div>`:'<p class="s">똥이나 구토를 기록하면 사진이 여기에 모여요.</p>'}`;
 }
 
 let month='';
@@ -148,7 +154,7 @@ function vAll(){
   const rows=(tf?A:A.filter(d=>d.startsWith(month))).map(d=>[d,sum(d)]).filter(([,s])=>!tf||s.tags.has(tf));
   return `<h1>모아보기</h1><div class="card">${chart(w,+cfg.goal)}</div>
   <div class="row" style="margin-top:12px"><select id="month" aria-label="월">${months.map(m=>`<option ${m===month?'selected':''}>${m}</option>`).join('')}</select>
-  <select id="tf" aria-label="증상 필터"><option value="">증상 전체</option>${[...TAGS,'설사'].map(t=>`<option ${t===tf?'selected':''}>${t}</option>`).join('')}</select></div>
+  <select id="tf" aria-label="증상 필터"><option value="">증상 전체</option>${[...TAGS,'병원방문'].map(t=>`<option ${t===tf?'selected':''}>${t}</option>`).join('')}</select></div>
   ${tf?`<p class="s">${tf}: 전체 기간 ${rows.length}일</p>`:''}<div style="margin-top:8px">${rows.map(([d,s])=>`<button class="li" data-a="goto" data-v="${d}"><time>${nice(d)}</time><div>오줌 ${s.pee} · 똥 ${s.poop} · ${s.kcal||'–'}kcal${s.w?' · '+s.w+'kg':''}<br><span class="s">💊 ${s.meds.size}/4 ${s.br?'🪥 ':''}${[...s.tags].map(esc).join(', ')}</span></div></button>`).join('')||'<p class="s">해당하는 기록이 없어요.</p>'}</div>`;
 }
 
@@ -171,9 +177,9 @@ function openSheet(date,e,isNew){
   if(k==='walk')h+=`<label for="f_slot">산책 종류</label><select id="f_slot" data-f="slot">${['기상','오전','오후','저녁','취침'].map(x=>`<option ${x===e.slot?'selected':''}>${x}</option>`).join('')}</select>`+inp('end','귀가 시간','time')+inp('pee','오줌 횟수','number');
   if(k==='poop')h+=`<label>상태</label><div class="row">${STOOL.map(x=>`<button data-a="st" data-v="${x}" class="${e.st===x?'on':''}">${x}</button>`).join('')}</div>`;
   if(k==='meal')h+=inp('can','Biome (g)','number')+inp('fish','TS Fish (g)','number');
-  if(k==='treat')h+=inp('name','간식 이름')+inp('kcal','칼로리 (모르면 비워두기)','number');
+  if(k==='treat'){const cn=!e.name?'닭가슴살':TREATS.includes(e.name)?e.name:'기타';h+=`<label for="f_name">간식</label><select id="f_name" data-f="name">${TREATS.map(x=>`<option ${x===cn?'selected':''}>${x}</option>`).join('')}</select>`+inp('g','양 (g)','number')}
   if(k==='weight')h+=inp('w','체중 (kg)','number');
-  if(k==='sym')h+=`<label for="f_tag">증상</label><select id="f_tag" data-f="tag">${TAGS.map(x=>`<option ${x===e.tag?'selected':''}>${x}</option>`).join('')}</select>`;
+  if(k==='sym')h+=`<label for="f_tag">증상</label><select id="f_tag" data-f="tag">${TAGS.map(x=>`<option ${x===tg(e.tag)?'selected':''}>${x}</option>`).join('')}</select>`;
   h+=`<label for="f_note">메모</label><textarea id="f_note" data-f="note" rows="2">${esc(e.note)}</textarea>`;
   if(assets)h+=`<label for="photo">사진 ${e.photo?'바꾸기':'추가'}</label><input id="photo" type="file" accept="image/*"><div id="pv">${e.photo?img(e.photo):''}</div>`;
   h+=`<div class="row" style="margin-top:14px">${isNew?'':'<button class="bad" data-a="del">삭제</button>'}<button data-a="close">닫기</button><button class="pri" id="ok" data-a="ok">저장</button></div>`;
@@ -205,9 +211,10 @@ document.addEventListener('click',ev=>{
   else if(a==='poop'){openSheet(cur,{k:'poop',t:now(),st:'정상'},true)}
   else if(a==='med'){const e=E.find(x=>x.k==='med'&&x.m===v);if(e)openSheet(cur,e);else if(hist[cur]?.med?.includes(v))toast('노션 기록에 이미 먹음으로 있어요');else{add({k:'med',m:v});toast(MEDS[v][0]+' '+now())}}
   else if(a==='meal'){const n=E.filter(x=>x.k==='meal').length;openSheet(cur,{k:'meal',t:now(),can:cfg.can,fish:n>=3?cfg.night:cfg.fish},true)}
-  else if(a==='treat')openSheet(cur,{k:'treat',t:now(),name:'',kcal:''},true);
+  else if(a==='treat')openSheet(cur,{k:'treat',t:now(),name:'닭가슴살',g:''},true);
   else if(a==='weight')openSheet(cur,{k:'weight',t:now(),w:''},true);
   else if(a==='brush'){const e=E.find(x=>x.k==='brush');if(e)openSheet(cur,e);else add({k:'brush'})}
+  else if(a==='hyg'||a==='vet')openSheet(cur,{k:a,t:now()},true);
   else if(a==='sym')openSheet(cur,{k:'sym',t:now(),tag:'구토'},true);
   else if(a==='note')openSheet(cur,{k:'note',t:now()},true);
   else if(a==='edit'){const e=E.find(x=>x.id===v);openSheet(cur,e)}
