@@ -47,6 +47,9 @@ svg{width:100%;height:auto;display:block}
 <nav id="nav"></nav>
 <div id="sheet"><div id="sc" role="dialog" aria-modal="true"></div></div>
 <div id="msg" role="status"></div>
+<div id="camv" style="display:none;position:fixed;inset:0;background:#000;z-index:8;flex-direction:column">
+<video id="vid" autoplay playsinline muted style="flex:1;min-height:0;width:100%;object-fit:contain"></video>
+<div class="row" style="padding:12px 16px calc(12px + env(safe-area-inset-bottom))"><button id="camx">취소</button><button id="snap" class="pri">📸 찍기</button></div></div>
 <script>
 const urls={};
 const $=s=>document.querySelector(s);
@@ -82,7 +85,8 @@ function sum(d){
   const h=hist[d]||{},E=events(d);
   const r={pee:h.pee||0,poop:h.poop||0,can:h.can||0,fish:h.fish||0,w:h.w,meds:new Set((h.med||'').split('').filter(Boolean)),tags:new Set((h.tags||[]).map(tg)),br:!!h.br,meals:0};
   for(const e of E){
-    if(e.k==='walk')r.pee+=e.pee||0;
+    if(e.k==='walk')r.pee+=+e.pee||0;
+    if(e.k==='pee')r.pee++;
     if(e.k==='poop'){r.poop++;if(e.st==='설사')r.tags.add('설사')}
     if(e.k==='meal'){r.can+=+e.can||0;r.fish+=+e.fish||0;r.meals++}
     if(e.k==='med')r.meds.add(e.m);
@@ -96,7 +100,8 @@ function sum(d){
 const allDates=()=>[...new Set([...Object.keys(hist),...Object.keys(days).filter(d=>events(d).length)])].sort().reverse();
 
 function label(e){
-  if(e.k==='walk')return ['🐾 '+esc(e.slot)+'산책',`오줌 ${+e.pee||0}${e.end?' · '+esc(e.end)+' 귀가':' · 산책 중'}`];
+  if(e.k==='walk')return ['🐾 '+esc(e.slot)+'산책',`${e.pee?'오줌 '+ +e.pee+' · ':''}${e.end?esc(e.end)+' 귀가':'산책 중'}`];
+  if(e.k==='pee')return ['💧 오줌',''];
   if(e.k==='poop')return ['💩 똥',esc(e.st||'상태 미선택')];
   if(e.k==='meal')return ['🥣 식사',`Biome ${+e.can||0}g + Fish ${+e.fish||0}g · ${Math.round(e.can*cfg.kc+e.fish*cfg.kf)}kcal`];
   if(e.k==='treat')return ['🍗 간식',`${esc(e.name||'닭가슴살')}${e.g?' '+ +e.g+'g':''}`];
@@ -118,8 +123,9 @@ function vToday(){
   <div class="bar"><i style="width:${Math.min(100,s.kcal/plan*100)}%"></i></div><div class="s">하루 계획 ${plan}kcal · 식사 ${s.meals}/4 · 목표 ${+cfg.goal}kg</div></div>
   ${cur!==today()?'<p class="s">지난 날짜예요. 누른 뒤 목록에서 시간을 고쳐주세요.</p>':''}
   <h2>산책 · 배변</h2>
-  ${open?`<div class="g3"><button data-a="pee" data-v="${open.id}">오줌 +1 (${+open.pee||0})</button><button data-a="poop">💩 똥</button><button class="pri" data-a="end" data-v="${open.id}">산책 끝</button></div>`
-  :`<div class="g2"><button class="pri" data-a="walk">🐾 산책 시작</button><button data-a="poop" aria-label="똥 기록" style="font-size:22px">💩</button></div>`}
+  ${open?`<button class="pri" data-a="end" data-v="${open.id}" style="width:100%">🐾 산책 종료 (${esc(open.t)} 시작)</button>`
+  :`<button class="pri" data-a="walk" style="width:100%">🐾 산책 시작</button>`}
+  <div class="g2" style="margin-top:8px"><button data-a="pee">💧 오줌 +1 (${s.pee})</button><button data-a="poop" aria-label="똥 기록" style="font-size:22px">💩</button></div>
   <h2>약 (누르면 시간 기록)</h2><div class="g2">${Object.entries(MEDS).map(([k,[n,u]])=>{const e=E.find(x=>x.k==='med'&&x.m===k),done=e||s.meds.has(k);
     return `<button class="med ${done?'on':''}" data-a="med" data-v="${k}" aria-pressed="${!!done}"><span>${done?'☑':'☐'} ${n}</span><span class="s">${e?esc(e.t):done?'':'~'+u}</span></button>`}).join('')}</div>
   <h2>식사 · 기타</h2><div class="g3"><button data-a="meal">🥣 식사</button><button data-a="treat">🍗 간식</button><button data-a="weight">⚖️ 체중</button>
@@ -168,25 +174,43 @@ function render(){
   $('#app').innerHTML={today:vToday,gut:vGut,all:vAll,set:vSet}[tab]();
 }
 
-let edit=null;
+let edit=null,stream=null,camReq=0;
+async function attach(file){
+  const mine=edit,ok=$('#ok');if(!mine)return;ok.disabled=true;ok.textContent='사진 올리는 중…';
+  try{const r=await assets.upload(await shrink(file));if(edit!==mine)return;mine.e.photo=r.id;$('#pv').innerHTML=img(r.id)}
+  catch{toast('사진을 올리지 못했어요. 다시 해보세요')}
+  if(edit===mine){ok.disabled=false;ok.textContent='저장'}
+}
+function stopCam(){camReq++;stream?.getTracks().forEach(t=>t.stop());stream=null;$('#vid').srcObject=null;$('#camv').style.display='none'}
+async function openCam(){
+  if(!navigator.mediaDevices?.getUserMedia){$('#cam').click();return}
+  stopCam();const my=camReq;$('#camv').style.display='flex';
+  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440}},audio:false});
+    if(my!==camReq){s.getTracks().forEach(t=>t.stop());return}
+    stream=s;$('#vid').srcObject=s}
+  catch{if(my!==camReq)return;stopCam();toast('카메라를 열 수 없어요. 사이트 설정에서 카메라를 허용해 주세요')}
+}
+$('#camx').addEventListener('click',stopCam);
+$('#snap').addEventListener('click',()=>{const v=$('#vid');if(!v.videoWidth)return;const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);stopCam();c.toBlob(b=>b&&attach(b),'image/jpeg',.9)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam()});
 function shrink(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file),i=new Image();i.onload=()=>{const k=Math.min(1,1280/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):no(),'image/jpeg',.82)};i.onerror=no;i.src=u})}
 function openSheet(date,e,isNew){
   edit={date,e:{...e},isNew};const k=e.k;
   const inp=(f,n,type='text')=>`<label for="f_${f}">${n}</label><input id="f_${f}" data-f="${f}" type="${type}" ${type==='number'?'step="any" inputmode="decimal"':''} value="${esc(e[f])}">`;
   let h=`<h1>${label(e)[0]}</h1>`+inp('t','시간','time');
-  if(k==='walk')h+=`<label for="f_slot">산책 종류</label><select id="f_slot" data-f="slot">${['기상','오전','오후','저녁','취침'].map(x=>`<option ${x===e.slot?'selected':''}>${x}</option>`).join('')}</select>`+inp('end','귀가 시간','time')+inp('pee','오줌 횟수','number');
+  if(k==='walk')h+=`<label for="f_slot">산책 종류</label><select id="f_slot" data-f="slot">${['기상','오전','오후','저녁','취침'].map(x=>`<option ${x===e.slot?'selected':''}>${x}</option>`).join('')}</select>`+inp('end','귀가 시간','time')+(e.pee?inp('pee','이 산책에 함께 적힌 오줌 횟수','number'):'');
   if(k==='poop')h+=`<label>상태</label><div class="row">${STOOL.map(x=>`<button data-a="st" data-v="${x}" class="${e.st===x?'on':''}">${x}</button>`).join('')}</div>`;
   if(k==='meal')h+=inp('can','Biome (g)','number')+inp('fish','TS Fish (g)','number');
   if(k==='treat'){const cn=!e.name?'닭가슴살':TREATS.includes(e.name)?e.name:'기타';h+=`<label for="f_name">간식</label><select id="f_name" data-f="name">${TREATS.map(x=>`<option ${x===cn?'selected':''}>${x}</option>`).join('')}</select>`+inp('g','양 (g)','number')}
   if(k==='weight')h+=inp('w','체중 (kg)','number');
   if(k==='sym')h+=`<label for="f_tag">증상</label><select id="f_tag" data-f="tag">${TAGS.map(x=>`<option ${x===tg(e.tag)?'selected':''}>${x}</option>`).join('')}</select>`;
   h+=`<label for="f_note">메모</label><textarea id="f_note" data-f="note" rows="2">${esc(e.note)}</textarea>`;
-  if(assets)h+=`<label for="photo">사진 ${e.photo?'바꾸기':'추가'}</label><input id="photo" type="file" accept="image/*"><div id="pv">${e.photo?img(e.photo):''}</div>`;
+  if(assets)h+=`<label>사진 ${e.photo?'바꾸기':'추가'}</label><div class="row"><button data-a="pick" data-v="cam">📷 바로 찍기</button><button data-a="pick" data-v="photo">🖼️ 갤러리</button></div><input id="cam" type="file" accept="image/*" capture="environment" hidden><input id="photo" type="file" accept="image/*" hidden><div id="pv">${e.photo?img(e.photo):''}</div>`;
   h+=`<div class="row" style="margin-top:14px">${isNew?'':'<button class="bad" data-a="del">삭제</button>'}<button data-a="close">닫기</button><button class="pri" id="ok" data-a="ok">저장</button></div>`;
   $('#sc').innerHTML=h;$('#sheet').style.display='flex';
 }
 const close=()=>{$('#sheet').style.display='none';edit=null};
-const slot=()=>{const h=new Date().getHours();return h<9?'기상':h<13?'오전':h<16?'오후':h<21?'저녁':'취침'};
+const slot=()=>{const h=new Date().getHours();return h<4?'취침':h<9?'기상':h<13?'오전':h<16?'오후':h<21?'저녁':'취침'};
 
 async function keep(){
   const s=sum(cur),E=events(cur),L=[nice(cur)+(s.w?' 공복체중 '+s.w+'kg':'')];
@@ -200,13 +224,14 @@ document.addEventListener('click',ev=>{
   const a=b.dataset.a,v=b.dataset.v,E=events(cur);
   if(a==='tab'){tab=v;if(v==='today'){cur=today();follow=true}$('#app').innerHTML='';render();scrollTo(0,0);return}
   if(a==='close')return close();
+  if(a==='pick'){if(v==='cam')openCam();else $('#photo').click();return}
   if(a==='st'){edit.e.st=v;b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));return}
   if(!ready)return toast('아직 불러오는 중이에요');
   if(a==='day'){const d=new Date(cur+'T12:00');d.setDate(d.getDate()+ +v);if(ymd(d)<=today()){cur=ymd(d);follow=cur===today();render()}}
   else if(a==='goto'){cur=v;follow=v===today();tab='today';render();scrollTo(0,0)}
   else if(a==='gf'){gf=v;render()}
-  else if(a==='walk'){add({k:'walk',slot:slot(),pee:1});toast('산책 시작 '+now())}
-  else if(a==='pee'){change(cur,v,{pee:(+days[cur].ev[v].pee||0)+1})}
+  else if(a==='walk'){add({k:'walk',slot:slot()});toast('산책 시작 '+now())}
+  else if(a==='pee'){add({k:'pee'});toast('오줌 기록 '+now())}
   else if(a==='end'){change(cur,v,{end:now()});toast('귀가 '+now())}
   else if(a==='poop'){openSheet(cur,{k:'poop',t:now(),st:'정상'},true)}
   else if(a==='med'){const e=E.find(x=>x.k==='med'&&x.m===v);if(e)openSheet(cur,e);else if(hist[cur]?.med?.includes(v))toast('노션 기록에 이미 먹음으로 있어요');else{add({k:'med',m:v});toast(MEDS[v][0]+' '+now())}}
@@ -237,12 +262,7 @@ document.addEventListener('change',async ev=>{
   if(t.id==='restore'&&t.files[0]){restore(t.files[0]);return}
   if(t.id==='month'){month=t.value;render()}
   if(t.id==='tf'){tf=t.value;render()}
-  if(t.id==='photo'&&t.files[0]){
-    const mine=edit,ok=$('#ok');ok.disabled=true;ok.textContent='사진 올리는 중…';
-    try{const r=await assets.upload(await shrink(t.files[0]));if(edit!==mine)return;mine.e.photo=r.id;$('#pv').innerHTML=img(r.id)}
-    catch{toast('사진을 올리지 못했어요. 다른 사진으로 다시 해보세요')}
-    if(edit===mine){ok.disabled=false;ok.textContent='저장'}
-  }
+  if((t.id==='photo'||t.id==='cam')&&t.files[0])attach(t.files[0]);
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&follow&&!edit){cur=today();render()}});
 
